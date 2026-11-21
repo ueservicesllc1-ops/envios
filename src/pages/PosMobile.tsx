@@ -25,6 +25,7 @@ import {
   Tag,
   AlertTriangle,
   ChevronDown,
+  ChevronUp,
   Building2,
   Check,
   Smartphone
@@ -96,8 +97,9 @@ const PosMobile: React.FC = () => {
   const [showScanner, setShowScanner] = useState(false);
   const barcodeInputRef = useRef<HTMLInputElement>(null);
 
-  // Modal de Cobro / Checkout
+  // Modal de Cobro / Checkout y vista desplegable del ticket inferior
   const [showCheckout, setShowCheckout] = useState(false);
+  const [showCartDrawer, setShowCartDrawer] = useState(false);
 
   // Datos del Cliente
   const [customerName, setCustomerName] = useState('');
@@ -108,6 +110,9 @@ const PosMobile: React.FC = () => {
   // Pago
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer' | 'card'>('cash');
   const [cashReceivedStr, setCashReceivedStr] = useState<string>('');
+  const [payphoneLaunched, setPayphoneLaunched] = useState(false);
+  const [payphoneReference, setPayphoneReference] = useState('');
+  const [showManualVoucher, setShowManualVoucher] = useState(false);
 
   // Asesor / Vendedor
   const session = getSellerSession();
@@ -346,6 +351,36 @@ const PosMobile: React.FC = () => {
     }
   };
 
+  // Abrir app de PayPhone (Contactless TAP) en el móvil y copiar monto
+  const handleLaunchPayphoneTap = () => {
+    try {
+      if (navigator.clipboard && total > 0) {
+        navigator.clipboard.writeText(total.toFixed(2));
+      }
+    } catch (_) {}
+
+    if (!payphoneReference.trim()) {
+      setPayphoneReference(`PAYPHONE-TAP-${Date.now().toString().slice(-6)}`);
+    }
+    setPayphoneLaunched(true);
+    toast.success(`Monto $${total.toFixed(2)} copiado. Cobra en PayPhone y regresa aquí para confirmar.`, {
+      duration: 5000
+    });
+
+    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isIOS) {
+      window.location.href = 'payphone://';
+    } else {
+      const intentUrl =
+        'intent://#Intent;package=payPhone_Android.PayPhone_Android;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;end';
+      try {
+        window.location.href = intentUrl;
+      } catch (_) {
+        window.open('https://play.google.com/store/apps/details?id=payPhone_Android.PayPhone_Android', '_blank');
+      }
+    }
+  };
+
   // Procesar y Registrar Venta
   const handleProcessSale = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -367,6 +402,12 @@ const PosMobile: React.FC = () => {
 
     if (paymentMethod === 'cash' && cashReceived < total) {
       toast.error(`El monto recibido ($${cashReceived.toFixed(2)}) es menor que el total ($${total.toFixed(2)})`);
+      return;
+    }
+
+    // Si eligió Tarjeta y aún no ha abierto PayPhone TAP, abrir PayPhone primero
+    if (paymentMethod === 'card' && !payphoneLaunched) {
+      handleLaunchPayphoneTap();
       return;
     }
 
@@ -449,9 +490,13 @@ const PosMobile: React.FC = () => {
         paymentMethod,
         cashReceived: paymentMethod === 'cash' ? cashReceived : 0,
         change: paymentMethod === 'cash' ? change : 0,
+        cardAmount: paymentMethod === 'card' ? total : 0,
         status: 'completed',
         createdBy: sellerName,
-        notes: `Venta POS Móvil - Local Falconi`
+        notes:
+          paymentMethod === 'card' && payphoneReference.trim()
+            ? `Venta POS Móvil - PayPhone TAP (${payphoneReference.trim()})`
+            : `Venta POS Móvil - Local Falconi`
       };
 
       batch.set(saleRef, sanitizeData({
@@ -560,6 +605,9 @@ const PosMobile: React.FC = () => {
     setCustomerPhone('');
     setCustomerCedula('');
     setCashReceivedStr('');
+    setPayphoneLaunched(false);
+    setPayphoneReference('');
+    setShowManualVoucher(false);
     setCompletedSale(null);
     setEmailStatus(null);
     setShowCheckout(false);
@@ -851,11 +899,85 @@ const PosMobile: React.FC = () => {
         )}
       </main>
 
-      {/* ─── BARRA FLOTANTE DE VENTA (BOTTOM BAR) ───────────────────── */}
+      {/* ─── BARRA FLOTANTE DE VENTA (BOTTOM BAR + TICKET DESPLEGABLE) ── */}
       {cart.length > 0 && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-purple-500/30 p-3 shadow-2xl">
-          <div className="max-w-md mx-auto flex items-center justify-between gap-3">
-            <div className="flex items-center space-x-2.5">
+        <div className="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-purple-500/40 shadow-2xl">
+          {/* Lista desplegable de productos seleccionados */}
+          {showCartDrawer && (
+            <div className="max-w-md mx-auto border-b border-slate-800/90 px-3 pt-3 pb-2">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-purple-300">
+                  Productos en el Ticket ({cart.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCartDrawer(false)}
+                  className="text-[11px] text-slate-400 hover:text-white flex items-center space-x-1 font-semibold"
+                >
+                  <span>Ocultar</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
+                {cart.map(item => (
+                  <div
+                    key={item.id}
+                    className="bg-slate-900/90 border border-slate-800 rounded-xl p-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-white truncate">{item.name}</p>
+                      <p className="text-[11px] text-slate-400">
+                        ${item.unitPrice.toFixed(2)} c/u &bull;{' '}
+                        <span className="text-purple-300 font-bold">
+                          ${item.totalPrice.toFixed(2)}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center space-x-1.5 flex-shrink-0">
+                      <div className="flex items-center space-x-1 bg-slate-800 rounded-lg p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => updateItemQuantity(item.productId, item.quantity - 1)}
+                          className="w-6 h-6 rounded-md bg-slate-900 text-slate-300 hover:text-white flex items-center justify-center font-bold text-xs active:scale-95"
+                        >
+                          -
+                        </button>
+                        <span className="text-xs font-extrabold text-white px-1.5 min-w-[18px] text-center">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateItemQuantity(item.productId, item.quantity + 1)}
+                          className="w-6 h-6 rounded-md bg-purple-600 text-white hover:bg-purple-500 flex items-center justify-center font-bold text-xs active:scale-95"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => removeFromCart(item.productId)}
+                        className="p-1.5 rounded-lg bg-red-950/50 text-red-400 hover:bg-red-900/60 hover:text-red-300 active:scale-95 transition"
+                        title="Eliminar producto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Barra inferior fija */}
+          <div className="max-w-md mx-auto p-3 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowCartDrawer(prev => !prev)}
+              className="flex items-center space-x-2.5 text-left group active:scale-[0.98] transition"
+            >
               <div className="w-11 h-11 bg-purple-600/20 text-purple-400 border border-purple-500/40 rounded-xl flex items-center justify-center relative">
                 <ShoppingBag className="w-5 h-5" />
                 <span className="absolute -top-1.5 -right-1.5 bg-purple-600 text-white text-[10px] font-black w-5 h-5 rounded-full flex items-center justify-center shadow">
@@ -863,16 +985,27 @@ const PosMobile: React.FC = () => {
                 </span>
               </div>
               <div>
-                <p className="text-[10px] text-slate-400 font-semibold uppercase">Total a Cobrar</p>
+                <p className="text-[10px] text-purple-300 font-bold uppercase flex items-center space-x-1">
+                  <span>{showCartDrawer ? 'Ocultar detalle' : 'Ver productos'}</span>
+                  {showCartDrawer ? (
+                    <ChevronDown className="w-3 h-3" />
+                  ) : (
+                    <ChevronUp className="w-3 h-3" />
+                  )}
+                </p>
                 <p className="text-xl font-black text-white leading-tight">
                   ${total.toFixed(2)}
                 </p>
               </div>
-            </div>
+            </button>
 
             <div className="flex items-center space-x-2">
               <button
-                onClick={() => setCart([])}
+                type="button"
+                onClick={() => {
+                  setCart([]);
+                  setShowCartDrawer(false);
+                }}
                 className="p-2.5 rounded-xl bg-slate-800 text-slate-400 hover:text-red-400 hover:bg-slate-700 active:scale-95 transition-all"
                 title="Vaciar ticket"
               >
@@ -880,7 +1013,11 @@ const PosMobile: React.FC = () => {
               </button>
 
               <button
-                onClick={() => setShowCheckout(true)}
+                type="button"
+                onClick={() => {
+                  setShowCartDrawer(false);
+                  setShowCheckout(true);
+                }}
                 className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-extrabold text-sm px-5 py-3 rounded-xl shadow-lg shadow-purple-900/40 active:scale-95 transition-all flex items-center space-x-2"
               >
                 <span>Cobrar</span>
@@ -1089,7 +1226,10 @@ const PosMobile: React.FC = () => {
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
-                      onClick={() => setPaymentMethod('cash')}
+                      onClick={() => {
+                        setPaymentMethod('cash');
+                        setPayphoneLaunched(false);
+                      }}
                       className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all ${
                         paymentMethod === 'cash'
                           ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950'
@@ -1102,7 +1242,10 @@ const PosMobile: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={() => setPaymentMethod('transfer')}
+                      onClick={() => {
+                        setPaymentMethod('transfer');
+                        setPayphoneLaunched(false);
+                      }}
                       className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all ${
                         paymentMethod === 'transfer'
                           ? 'bg-blue-600 text-white shadow-md shadow-blue-950'
@@ -1118,7 +1261,7 @@ const PosMobile: React.FC = () => {
                       onClick={() => setPaymentMethod('card')}
                       className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all ${
                         paymentMethod === 'card'
-                          ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950'
+                          ? 'bg-orange-500 text-slate-950 font-black shadow-md shadow-orange-950'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                       }`}
                     >
@@ -1199,6 +1342,91 @@ const PosMobile: React.FC = () => {
                       )}
                     </div>
                   )}
+
+                  {/* Si es Tarjeta: Cobro con PayPhone TAP (Contactless NFC) */}
+                  {paymentMethod === 'card' && (
+                    <div className="space-y-3 pt-2 border-t border-slate-800">
+                      <div className="p-3 rounded-xl bg-slate-900/90 border border-orange-500/40 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center space-x-2">
+                            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-orange-500 to-amber-500 flex items-center justify-center text-slate-950">
+                              <Smartphone className="w-4 h-4 stroke-[2.5]" />
+                            </div>
+                            <div>
+                              <p className="text-xs font-black text-white">PayPhone TAP (NFC)</p>
+                              <p className="text-[10px] text-orange-400 font-bold">
+                                Abre la app PayPhone y acerca la tarjeta
+                              </p>
+                            </div>
+                          </div>
+                          <span className="text-sm font-black text-amber-300">
+                            ${total.toFixed(2)}
+                          </span>
+                        </div>
+
+                        <ol className="text-[11px] text-slate-300 space-y-1 list-decimal list-inside leading-snug">
+                          <li>Toca <strong>Abrir App PayPhone</strong> (copia el monto).</li>
+                          <li>Pega o escribe <strong>${total.toFixed(2)}</strong> en PayPhone y acerca la tarjeta al celular.</li>
+                          <li>Al aprobarse el cobro, regresa aquí y confirma la venta.</li>
+                        </ol>
+
+                        <button
+                          type="button"
+                          onClick={handleLaunchPayphoneTap}
+                          className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:brightness-110 active:scale-[0.98] text-slate-950 font-black text-xs flex items-center justify-center space-x-2 shadow-lg shadow-orange-500/20 transition"
+                        >
+                          <Smartphone className="w-4 h-4" />
+                          <span>
+                            {payphoneLaunched
+                              ? `📲 Volver a abrir PayPhone ($${total.toFixed(2)})`
+                              : `📲 Abrir App PayPhone ($${total.toFixed(2)})`}
+                          </span>
+                        </button>
+
+                        {payphoneLaunched && (
+                          <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/50 text-emerald-300 text-[11px] flex items-center space-x-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                            <span>
+                              PayPhone abierto &bull; Monto copiado: <strong>${total.toFixed(2)}</strong>. Si ya cobraste, presiona el botón verde de abajo para registrar la venta.
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="pt-1.5 border-t border-slate-800/80">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-[10px] text-slate-400 font-semibold">
+                              Referencia / Voucher:
+                            </span>
+                            {!showManualVoucher && (
+                              <button
+                                type="button"
+                                onClick={() => setShowManualVoucher(true)}
+                                className="text-[10px] text-amber-400 hover:underline font-semibold"
+                              >
+                                Editar voucher
+                              </button>
+                            )}
+                          </div>
+                          {showManualVoucher ? (
+                            <input
+                              type="text"
+                              value={payphoneReference}
+                              onChange={(e) => setPayphoneReference(e.target.value)}
+                              placeholder="Ej: PAYPHONE-TAP-123456 o Nro. Voucher"
+                              className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-none focus:border-amber-400"
+                            />
+                          ) : (
+                            <div className="px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] text-slate-300 font-mono flex items-center justify-between">
+                              <span>{payphoneReference || 'Se genera al abrir PayPhone'}</span>
+                              {payphoneReference && (
+                                <span className="text-[10px] text-emerald-400 font-bold">✓</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1207,12 +1435,28 @@ const PosMobile: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting || cart.length === 0}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-sm tracking-wide shadow-xl shadow-purple-950/50 active:scale-95 transition-all flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={`w-full py-3.5 rounded-2xl text-white font-black text-sm tracking-wide shadow-xl active:scale-95 transition-all flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                    paymentMethod === 'card' && !payphoneLaunched
+                      ? 'bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 text-slate-950 shadow-orange-950/50'
+                      : paymentMethod === 'card' && payphoneLaunched
+                      ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-950/50'
+                      : 'bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-600 hover:from-purple-500 hover:to-indigo-500 shadow-purple-950/50'
+                  }`}
                 >
                   {isSubmitting ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
                       <span>Procesando y Enviando Nota...</span>
+                    </>
+                  ) : paymentMethod === 'card' && !payphoneLaunched ? (
+                    <>
+                      <Smartphone className="w-4 h-4" />
+                      <span>COBRAR Y ABRIR PAYPHONE (${total.toFixed(2)})</span>
+                    </>
+                  ) : paymentMethod === 'card' && payphoneLaunched ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>✓ COBRO EXITOSO — REGISTRAR VENTA (${total.toFixed(2)})</span>
                     </>
                   ) : (
                     <>
