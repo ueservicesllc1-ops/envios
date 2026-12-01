@@ -205,6 +205,7 @@ function App() {
                 <Route path="/app/en-camino/:id" element={<AppEnCaminoDetalle />} />
                 <Route path="/app/bodega-usa" element={<AppBodegaUSA />} />
                 <Route path="/app/bodega-ecuador" element={<AppBodegaEcuador />} />
+              <Route path="/warehouse-ecuador2" element={<AppBodegaEcuador />} />
                 <Route path="/app/tienda-local" element={<AppTiendaLocal />} />
                 <Route path="/app/tienda" element={<AppTiendaLocal />} />
                 <Route path="/app/stock-tienda" element={<AppTiendaLocal />} />

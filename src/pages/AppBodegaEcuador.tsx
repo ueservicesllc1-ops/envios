@@ -599,7 +599,7 @@ const AppBodegaEcuador: React.FC = () => {
     }
 
     return (
-        <div className="min-h-screen bg-gray-50 pb-20">
+        <div className="min-h-screen bg-gray-50 pb-20 overflow-x-hidden">
             {/* Header Azul */}
             <div className="bg-gradient-to-r from-blue-600 to-blue-700 text-white sticky top-0 z-40 shadow-lg px-4 py-4">
                 <div className="flex items-center space-x-3 mb-4">
@@ -693,11 +693,11 @@ const AppBodegaEcuador: React.FC = () => {
                         </button>
 
                         <button
-                            onClick={() => navigate('/store-ecuador')}
-                            className="bg-purple-600 hover:bg-purple-700 text-white flex items-center justify-center space-x-1 px-3 py-2 rounded-lg font-bold text-xs transition-colors border border-purple-400/30 active:scale-95 shadow-sm"
-                            title="Ir a Tienda Local"
+                            onClick={() => navigate('/app/tienda-local')}
+                            className="bg-purple-600 hover:bg-purple-700 text-white flex items-center justify-center space-x-1 px-3 py-2 rounded-lg font-bold text-xs whitespace-nowrap transition-colors border border-purple-400/30 active:scale-95 shadow-sm"
+                            title="Ver stock de Tienda Local"
                         >
-                            <Store className="w-4 h-4 text-purple-200" />
+                            <Store className="w-4 h-4 text-purple-200 flex-shrink-0" />
                             <span>Tienda Local</span>
                         </button>
 
