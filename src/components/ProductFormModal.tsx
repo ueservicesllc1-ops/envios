@@ -3,8 +3,7 @@ import { X, Upload, Scan, Sparkles, Image as ImageIcon, Search, Check, RefreshCw
 import { Product } from '../types';
 import { productService } from '../services/productService';
 import { productImageSearchService, ProductImageResult, SuggestedProductInfo } from '../services/productImageSearchService';
-import { storage as defaultStorage } from '../firebase/config';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { uploadFileToB2 } from '../services/b2UploadService';
 import SimpleBarcodeScanner from './SimpleBarcodeScanner';
 import toast from 'react-hot-toast';
 
@@ -24,7 +23,6 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   onClose,
   onSave,
   editingProduct = null,
-  storage = defaultStorage,
   initialSku = '',
   initialName = '',
   title
@@ -144,10 +142,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     if (!file) return;
     try {
       setUploadingImage(true);
-      const loadingToast = toast.loading('Subiendo imagen...');
-      const imageRef = ref(storage, `products/${Date.now()}_${file.name}`);
-      const snapshot = await uploadBytes(imageRef, file);
-      const downloadURL = await getDownloadURL(snapshot.ref);
+      const loadingToast = toast.loading('Subiendo imagen a Backblaze B2...');
+      const downloadURL = await uploadFileToB2(file, 'products');
       setFormData(prev => ({ ...prev, imageUrl: downloadURL }));
       toast.dismiss(loadingToast);
       toast.success('Imagen subida correctamente');
@@ -163,9 +159,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     try {
       setUploadingImage(true);
       const loadingToast = toast.loading('Subiendo imagen adicional...');
-      const imageRef = ref(storage, `products/${Date.now()}_${file.name}`);
-      const snapshot = await uploadBytes(imageRef, file);
-      const downloadURL = await getDownloadURL(snapshot.ref);
+      const downloadURL = await uploadFileToB2(file, 'products');
       setFormData(prev => ({ ...prev, images: [...(prev.images || []), downloadURL] }));
       toast.dismiss(loadingToast);
       toast.success('Imagen adicional subida');

@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { db, storage } from '../firebase/config';
+import { db } from '../firebase/config';
 import { collection, doc, getDoc, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
-import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
+import { uploadFileToB2 } from '../services/b2UploadService';
 import { ArrowLeft, Video, Music, Check, Loader2, Sparkles, UploadCloud, Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getImageUrl } from '../utils/imageUtils';
@@ -90,44 +90,29 @@ export default function VibeVideoUpload() {
 
     setUploading(true);
     try {
-      // 1. Upload to Storage
-      const extension = file.name.split('.').pop() || 'mp4';
-      const storageRef = ref(storage, `vibe_videos/${user.uid}/${Date.now()}.${extension}`);
-      const uploadTask = uploadBytesResumable(storageRef, file);
+      // 1. Subir video a Backblaze B2 con seguimiento de progreso
+      const downloadUrl = await uploadFileToB2(file, `vibe_videos/${user.uid}`, (p) => {
+        setProgress(p);
+      });
 
-      uploadTask.on('state_changed', 
-        (snapshot) => {
-          const p = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-          setProgress(p);
-        },
-        (error) => {
-          console.error(error);
-          toast.error('Error al subir el video');
-          setUploading(false);
-        },
-        async () => {
-          // 2. Get URL and Save to Firestore
-          const downloadUrl = await getDownloadURL(uploadTask.snapshot.ref);
-          
-          await addDoc(collection(db, 'vibeVideos'), {
-            videoUrl: downloadUrl,
-            description,
-            sellerId: user.uid,
-            taggedProductId: selectedProductId,
-            likes: 0,
-            comments: 0,
-            shares: 0,
-            createdAt: serverTimestamp(),
-            status: 'active'
-          });
+      // 2. Guardar en Firestore
+      await addDoc(collection(db, 'vibeVideos'), {
+        videoUrl: downloadUrl,
+        description,
+        sellerId: user.uid,
+        taggedProductId: selectedProductId,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        createdAt: serverTimestamp(),
+        status: 'active'
+      });
 
-          toast.success('¡Video publicado exitosamente!');
-          navigate('/seller');
-        }
-      );
+      toast.success('¡Video publicado exitosamente!');
+      navigate('/seller');
     } catch (e) {
       console.error(e);
-      toast.error('Error procesando la publicación');
+      toast.error('Error al subir el video');
       setUploading(false);
     }
   };

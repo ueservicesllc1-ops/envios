@@ -29,6 +29,7 @@ import toast from 'react-hot-toast';
 import { useAnonymousAuth } from '../hooks/useAnonymousAuth';
 import { useAuth } from '../hooks/useAuth';
 import { getSellerSession } from '../utils/sellerSession';
+import { getImageUrl } from '../utils/imageUtils';
 
 export interface TiendaProductItem {
   inventoryDocId: string;
@@ -539,11 +540,11 @@ const AppTiendaLocal: React.FC = () => {
                   <div className="relative w-full pt-[100%] bg-slate-100 group cursor-pointer overflow-hidden">
                     <div
                       className="absolute inset-0"
-                      onClick={() => item.product.imageUrl && setSelectedImage(item.product.imageUrl)}
+                      onClick={() => item.product.imageUrl && setSelectedImage(getImageUrl(item.product.imageUrl))}
                     >
                       {item.product.imageUrl ? (
                         <img
-                          src={item.product.imageUrl}
+                          src={getImageUrl(item.product.imageUrl)}
                           alt={item.product.name}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           loading="lazy"
@@ -647,11 +648,11 @@ const AppTiendaLocal: React.FC = () => {
                   {/* Thumbnail de Imagen */}
                   <div
                     className="w-16 h-16 rounded-xl bg-slate-100 flex-shrink-0 overflow-hidden relative cursor-pointer"
-                    onClick={() => item.product.imageUrl && setSelectedImage(item.product.imageUrl)}
+                    onClick={() => item.product.imageUrl && setSelectedImage(getImageUrl(item.product.imageUrl))}
                   >
                     {item.product.imageUrl ? (
                       <img
-                        src={item.product.imageUrl}
+                        src={getImageUrl(item.product.imageUrl)}
                         alt={item.product.name}
                         className="w-full h-full object-cover"
                         loading="lazy"

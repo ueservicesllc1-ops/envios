@@ -11,8 +11,8 @@ import toast from 'react-hot-toast';
 import { onlineSaleService } from '../services/onlineSaleService';
 import { inventoryService } from '../services/inventoryService';
 import { sellerService } from '../services/sellerService';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { storage, auth } from '../firebase/config';
+import { uploadFileToB2 } from '../services/b2UploadService';
+import { auth } from '../firebase/config';
 import { signOut } from 'firebase/auth';
 import CouponSelector from '../components/CouponSelector';
 import { Coupon } from '../services/couponService';
@@ -452,11 +452,9 @@ const CartPage: React.FC = () => {
         try {
             let receiptUrl = '';
 
-            // Subir recibo si existe
+            // Subir recibo si existe (Backblaze B2)
             if (receiptFile) {
-                const storageRef = ref(storage, `receipts/${user.uid}/${Date.now()}_${receiptFile.name}`);
-                await uploadBytes(storageRef, receiptFile);
-                receiptUrl = await getDownloadURL(storageRef);
+                receiptUrl = await uploadFileToB2(receiptFile, `receipts/${user.uid}`);
             }
 
             const saleItems = cart.map((item) => {

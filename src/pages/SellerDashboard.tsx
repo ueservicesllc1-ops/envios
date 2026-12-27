@@ -47,8 +47,7 @@ import { returnService } from '../services/returnService';
 import { Return, ReturnItem } from '../types';
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase/config';
-import { storage } from '../firebase/config';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { uploadFileToB2 } from '../services/b2UploadService';
 import toast from 'react-hot-toast';
 
 // Función que sincroniza inventario considerando notas de salida y ventas realizadas
@@ -4442,14 +4441,11 @@ const SellerDashboard: React.FC = () => {
 
                     let receiptImageUrl = '';
 
-                    // Si es depósito bancario y hay archivo, subirlo a Firebase Storage
+                    // Si es depósito bancario y hay archivo, subirlo a Backblaze B2
                     if (paymentMethod === 'bank_deposit' && receiptFile) {
                       setUploadingReceipt(true);
                       try {
-                        const fileName = `receipts/${seller.id}_${Date.now()}_${receiptFile.name}`;
-                        const storageRef = ref(storage, fileName);
-                        await uploadBytes(storageRef, receiptFile);
-                        receiptImageUrl = await getDownloadURL(storageRef);
+                        receiptImageUrl = await uploadFileToB2(receiptFile, `receipts/${seller.id}`);
                         toast.success('Comprobante subido exitosamente');
                       } catch (error) {
                         console.error('Error uploading receipt:', error);

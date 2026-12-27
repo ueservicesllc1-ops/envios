@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { X, Save, User, Calendar, CreditCard, Phone, Package, DollarSign, Loader2, FileText } from 'lucide-react';
+import { collection, doc, DocumentReference, getDocs, query, runTransaction, Timestamp, where } from 'firebase/firestore';
+import { db } from '../../firebase/config';
 import { PointOfSale, POSItem } from '../../types';
 import { posService } from '../../services/posService';
 import toast from 'react-hot-toast';
@@ -72,6 +74,122 @@ const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onUpdate }
     try {
       setLoading(true);
       const parsedDate = dateStr ? new Date(dateStr) : new Date();
+      const targetLocation = (sale as any).location || 'Tienda Local';
+
+      // Si la venta está completada y se modificó alguna cantidad, ajustar el inventario de Tienda Local
+      if (sale.status === 'completed') {
+        const originalItems = sale.items || [];
+        const qtyDeltas: Array<{
+          productId: string;
+          inventoryDocId?: string;
+          productName: string;
+          delta: number; // > 0 => se vendieron más (restar de inventario); < 0 => se vendieron menos (devolver a inventario)
+          cost: number;
+          unitPrice: number;
+        }> = [];
+
+        items.forEach((newIt, idx) => {
+          const oldIt = originalItems[idx];
+          const oldQty = oldIt ? Number(oldIt.quantity) || 0 : 0;
+          const newQty = Number(newIt.quantity) || 0;
+          const delta = newQty - oldQty;
+          if (delta !== 0 && newIt.productId) {
+            qtyDeltas.push({
+              productId: newIt.productId,
+              inventoryDocId: (newIt as any).inventoryDocId || (oldIt as any)?.inventoryDocId,
+              productName: newIt.product?.name || 'Perfume',
+              delta,
+              cost: Number(newIt.product?.cost) || 0,
+              unitPrice: Number(newIt.unitPrice) || Number(newIt.product?.salePrice2) || 0
+            });
+          }
+        });
+
+        if (qtyDeltas.length > 0) {
+          // Resolver el docId de inventario para cada ítem modificado antes de la transacción
+          const resolvedRefs: Array<{
+            entry: typeof qtyDeltas[number];
+            invRef: DocumentReference;
+          }> = [];
+
+          for (const entry of qtyDeltas) {
+            let docId = entry.inventoryDocId;
+            if (!docId) {
+              const q = query(
+                collection(db, 'inventory'),
+                where('productId', '==', entry.productId)
+              );
+              const snap = await getDocs(q);
+              const match = snap.docs.find(d => {
+                const loc = String((d.data() as any).location || '').toLowerCase();
+                if (targetLocation.toLowerCase().includes('tienda') || targetLocation.toLowerCase().includes('local')) {
+                  return loc.includes('tienda') || loc.includes('local') || loc.includes('mostrador');
+                }
+                return loc === targetLocation.toLowerCase();
+              });
+              if (match) docId = match.id;
+            }
+            if (!docId) {
+              throw new Error(`No se encontró inventario en ${targetLocation} para "${entry.productName}"`);
+            }
+            resolvedRefs.push({ entry, invRef: doc(db, 'inventory', docId) });
+          }
+
+          await runTransaction(db, async (tx) => {
+            const snaps = await Promise.all(
+              resolvedRefs.map(async ({ entry, invRef }) => ({
+                entry,
+                invRef,
+                snap: await tx.get(invRef)
+              }))
+            );
+
+            const nowTs = Timestamp.now();
+            const writes: Array<{ invRef: DocumentReference; newQty: number; cost: number; unitPrice: number }> = [];
+
+            for (const { entry, invRef, snap } of snaps) {
+              if (!snap.exists()) {
+                throw new Error(`Documento de inventario no encontrado para "${entry.productName}"`);
+              }
+              const data = snap.data() as any;
+              const liveQty = Number(data.quantity) || 0;
+              const newInvQty = liveQty - entry.delta;
+              if (newInvQty < 0) {
+                throw new Error(
+                  `Stock insuficiente en ${targetLocation} para aumentar cantidad de "${entry.productName}" (disponible: ${liveQty}, aumento: ${entry.delta})`
+                );
+              }
+              const cost = Number(data.cost) || entry.cost || 0;
+              const unitPrice = Number(data.unitPrice) || entry.unitPrice || 0;
+              writes.push({ invRef, newQty: newInvQty, cost, unitPrice });
+            }
+
+            for (const w of writes) {
+              tx.update(w.invRef, {
+                quantity: w.newQty,
+                totalCost: w.newQty * w.cost,
+                totalValue: w.newQty * w.cost,
+                totalPrice: w.newQty * w.unitPrice,
+                lastUpdated: nowTs
+              });
+            }
+
+            for (const { entry } of snaps) {
+              const logRef = doc(collection(db, 'inventory_logs'));
+              tx.set(logRef, {
+                type: entry.delta > 0 ? 'sale' : 'return',
+                productId: entry.productId,
+                productName: entry.productName,
+                quantity: Math.abs(entry.delta),
+                location: targetLocation,
+                reason: `Edición de Venta #${sale.saleNumber} (${entry.delta > 0 ? `+${entry.delta} vendido` : `${entry.delta} devuelto`})`,
+                createdAt: nowTs,
+                user: createdBy.trim() || 'Admin'
+              });
+            }
+          });
+        }
+      }
 
       await posService.updateSale(sale.id, {
         customerName: customerName.trim(),
@@ -91,9 +209,9 @@ const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onUpdate }
       toast.success('Venta modificada exitosamente');
       onUpdate();
       onClose();
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
-      toast.error('Error al actualizar venta');
+      toast.error(error?.message || 'Error al actualizar venta');
     } finally {
       setLoading(false);
     }

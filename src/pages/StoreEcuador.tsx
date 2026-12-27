@@ -49,6 +49,7 @@ import {
   deleteDoc,
   addDoc,
   writeBatch,
+  runTransaction,
   Timestamp
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
@@ -57,6 +58,7 @@ import { productService } from '../services/productService';
 import { posService } from '../services/posService';
 import { cashClosureService } from '../services/cashClosureService';
 import { generatePOSReceipt } from '../utils/pdfGenerator';
+import { getImageUrl } from '../utils/imageUtils';
 import AdminManualSaleModal from '../components/POS/AdminManualSaleModal';
 import EditSaleModal from '../components/POS/EditSaleModal';
 import CashClosureModal from '../components/POS/CashClosureModal';
@@ -445,6 +447,22 @@ const StoreEcuador: React.FC = () => {
         });
       }
 
+      const logRef = doc(collection(db, 'inventory_logs'));
+      batch.set(logRef, {
+        type: deductFromBodega ? 'transfer' : 'add',
+        productId,
+        productName: prod.name,
+        quantity: addQty,
+        fromLocation: deductFromBodega ? 'Bodega Ecuador' : 'Manual Admin',
+        toLocation: 'Tienda Local',
+        location: 'Tienda Local',
+        reason: deductFromBodega
+          ? 'Ingreso a Tienda Local desde Bodega Ecuador (Panel Tienda Local)'
+          : 'Ingreso manual directo a Tienda Local (Panel Tienda Local)',
+        createdAt: Timestamp.now(),
+        user: 'Admin'
+      });
+
       await batch.commit();
 
       toast.success(`✓ ${addQty} unidad(es) de "${prod.name}" ingresadas a Tienda Local`);
@@ -466,44 +484,65 @@ const StoreEcuador: React.FC = () => {
       const prod = item.product;
       const unitPrice = item.unitPrice || prod.salePrice2 || prod.salePrice1 || 0;
       const cost = prod.cost || item.cost || 0;
-      const ecStock = bodegaEcuadorStockMap.get(productId) || 0;
 
-      const batch = writeBatch(db);
-
-      // Si hay stock en Bodega Ecuador, descontar 1
-      if (ecStock > 0) {
-        const ecuQ = query(collection(db, 'inventory'), where('productId', '==', productId));
-        const ecuSnap = await getDocs(ecuQ);
-        const ecuDoc = ecuSnap.docs.find(d => {
-          const loc = String((d.data() as any).location || '').toLowerCase();
-          return loc.includes('ecuador') && !loc.includes('tienda') && !loc.includes('local');
-        });
-        if (ecuDoc) {
-          const currentEcuQty = Number((ecuDoc.data() as any).quantity) || 0;
-          const newEcuQty = Math.max(0, currentEcuQty - 1);
-          batch.update(ecuDoc.ref, {
-            quantity: newEcuQty,
-            totalCost: newEcuQty * cost,
-            totalValue: newEcuQty * cost,
-            lastUpdated: Timestamp.now()
-          });
-          setBodegaEcuadorStockMap(prev => new Map(prev).set(productId, newEcuQty));
-        }
-      }
-
-      // Sumar 1 en Tienda Local
-      const tiendaDocRef = doc(db, 'inventory', item.id);
-      const newQty = item.quantity + 1;
-      batch.update(tiendaDocRef, {
-        quantity: newQty,
-        totalPrice: newQty * unitPrice,
-        totalCost: newQty * cost,
-        totalValue: newQty * cost,
-        lastUpdated: Timestamp.now()
+      const ecuQ = query(collection(db, 'inventory'), where('productId', '==', productId));
+      const ecuSnap = await getDocs(ecuQ);
+      const ecuDocMatch = ecuSnap.docs.find(d => {
+        const loc = String((d.data() as any).location || '').toLowerCase();
+        return loc.includes('ecuador') && !loc.includes('tienda') && !loc.includes('local');
       });
 
-      await batch.commit();
+      const tiendaDocRef = doc(db, 'inventory', item.id);
+      const { newQty, newEcuQty } = await runTransaction(db, async (tx) => {
+        const tiendaSnap = await tx.get(tiendaDocRef);
+        const ecuSnapTx = ecuDocMatch ? await tx.get(ecuDocMatch.ref) : null;
 
+        const liveTiendaQty = tiendaSnap.exists() ? Number((tiendaSnap.data() as any).quantity) || 0 : 0;
+        const nextTiendaQty = liveTiendaQty + 1;
+        const nowTs = Timestamp.now();
+
+        let nextEcuQty: number | null = null;
+        if (ecuDocMatch && ecuSnapTx && ecuSnapTx.exists()) {
+          const currentEcuQty = Number((ecuSnapTx.data() as any).quantity) || 0;
+          if (currentEcuQty > 0) {
+            nextEcuQty = currentEcuQty - 1;
+            tx.update(ecuDocMatch.ref, {
+              quantity: nextEcuQty,
+              totalCost: nextEcuQty * cost,
+              totalValue: nextEcuQty * cost,
+              lastUpdated: nowTs
+            });
+          }
+        }
+
+        tx.update(tiendaDocRef, {
+          quantity: nextTiendaQty,
+          totalPrice: nextTiendaQty * unitPrice,
+          totalCost: nextTiendaQty * cost,
+          totalValue: nextTiendaQty * cost,
+          lastUpdated: nowTs
+        });
+
+        const logRef = doc(collection(db, 'inventory_logs'));
+        tx.set(logRef, {
+          type: nextEcuQty !== null ? 'transfer' : 'add',
+          productId,
+          productName: prod.name,
+          quantity: 1,
+          fromLocation: nextEcuQty !== null ? 'Bodega Ecuador' : 'Manual Admin',
+          toLocation: 'Tienda Local',
+          location: 'Tienda Local',
+          reason: 'Ajuste rápido +1 en Tienda Local (Admin)',
+          createdAt: nowTs,
+          user: 'Admin'
+        });
+
+        return { newQty: nextTiendaQty, newEcuQty: nextEcuQty };
+      });
+
+      if (newEcuQty !== null) {
+        setBodegaEcuadorStockMap(prev => new Map(prev).set(productId, newEcuQty));
+      }
       setStoreItems(prev => prev.map(i => i.id === item.id ? { ...i, quantity: newQty } : i));
       toast.success(`+1 unidad agregada a "${prod.name}" (Total en tienda: ${newQty})`);
     } catch (err: any) {
@@ -525,73 +564,93 @@ const StoreEcuador: React.FC = () => {
       const unitPrice = item.unitPrice || prod.salePrice2 || prod.salePrice1 || 0;
       const cost = prod.cost || item.cost || 0;
 
-      const batch = writeBatch(db);
-
-      // 1. Restar 1 de Tienda Local
-      const tiendaDocRef = doc(db, 'inventory', item.id);
-      const newQty = item.quantity - 1;
-      batch.update(tiendaDocRef, {
-        quantity: newQty,
-        totalPrice: newQty * unitPrice,
-        totalCost: newQty * cost,
-        totalValue: newQty * cost,
-        lastUpdated: Timestamp.now()
-      });
-
-      // 2. Sumar 1 a Bodega Ecuador
       const ecuQ = query(collection(db, 'inventory'), where('productId', '==', productId));
       const ecuSnap = await getDocs(ecuQ);
-      const ecuDocs = ecuSnap.docs.filter(d => {
+      const ecuDocMatch = ecuSnap.docs.find(d => {
         const loc = String((d.data() as any).location || '').toLowerCase();
         return loc.includes('ecuador') && !loc.includes('tienda') && !loc.includes('local');
       });
 
-      let newEcuQty = 1;
-      if (ecuDocs.length > 0) {
-        const ecuDoc = ecuDocs[0];
-        const currentEcuQty = Number((ecuDoc.data() as any).quantity) || 0;
-        newEcuQty = currentEcuQty + 1;
-        batch.update(ecuDoc.ref, {
-          quantity: newEcuQty,
-          totalPrice: newEcuQty * (prod.salePrice1 || unitPrice),
-          totalCost: newEcuQty * cost,
-          totalValue: newEcuQty * cost,
-          lastUpdated: Timestamp.now()
-        });
-      } else {
-        const newEcuRef = doc(collection(db, 'inventory'));
-        batch.set(newEcuRef, {
-          productId,
-          product: {
-            id: productId,
-            name: prod.name,
-            barcode: prod.barcode || prod.sku || '',
-            sku: prod.sku || '',
-            imageUrl: prod.imageUrl || '',
-            salePrice1: prod.salePrice1 || 0,
-            salePrice2: prod.salePrice2 || 0,
-            cost: cost
-          },
-          quantity: 1,
-          unitPrice: prod.salePrice1 || unitPrice,
-          cost,
-          totalPrice: 1 * (prod.salePrice1 || unitPrice),
-          totalCost: 1 * cost,
-          totalValue: 1 * cost,
-          location: 'Bodega Ecuador',
-          status: 'stock',
-          lastUpdated: Timestamp.now()
-        });
-      }
+      const tiendaDocRef = doc(db, 'inventory', item.id);
+      const { newQty, newEcuQty } = await runTransaction(db, async (tx) => {
+        const tiendaSnap = await tx.get(tiendaDocRef);
+        const ecuSnapTx = ecuDocMatch ? await tx.get(ecuDocMatch.ref) : null;
 
-      await batch.commit();
+        const liveTiendaQty = tiendaSnap.exists() ? Number((tiendaSnap.data() as any).quantity) || 0 : 0;
+        if (liveTiendaQty < 1) {
+          throw new Error('Stock insuficiente en Tienda Local');
+        }
+        const nextTiendaQty = liveTiendaQty - 1;
+        const nowTs = Timestamp.now();
+
+        tx.update(tiendaDocRef, {
+          quantity: nextTiendaQty,
+          totalPrice: nextTiendaQty * unitPrice,
+          totalCost: nextTiendaQty * cost,
+          totalValue: nextTiendaQty * cost,
+          lastUpdated: nowTs
+        });
+
+        let nextEcuQty = 1;
+        if (ecuDocMatch && ecuSnapTx && ecuSnapTx.exists()) {
+          const currentEcuQty = Number((ecuSnapTx.data() as any).quantity) || 0;
+          nextEcuQty = currentEcuQty + 1;
+          tx.update(ecuDocMatch.ref, {
+            quantity: nextEcuQty,
+            totalPrice: nextEcuQty * (prod.salePrice1 || unitPrice),
+            totalCost: nextEcuQty * cost,
+            totalValue: nextEcuQty * cost,
+            lastUpdated: nowTs
+          });
+        } else {
+          const newEcuRef = doc(collection(db, 'inventory'));
+          tx.set(newEcuRef, {
+            productId,
+            product: {
+              id: productId,
+              name: prod.name,
+              barcode: prod.barcode || prod.sku || '',
+              sku: prod.sku || '',
+              imageUrl: prod.imageUrl || '',
+              salePrice1: prod.salePrice1 || 0,
+              salePrice2: prod.salePrice2 || 0,
+              cost: cost
+            },
+            quantity: 1,
+            unitPrice: prod.salePrice1 || unitPrice,
+            cost,
+            totalPrice: 1 * (prod.salePrice1 || unitPrice),
+            totalCost: 1 * cost,
+            totalValue: 1 * cost,
+            location: 'Bodega Ecuador',
+            status: 'stock',
+            lastUpdated: nowTs
+          });
+        }
+
+        const logRef = doc(collection(db, 'inventory_logs'));
+        tx.set(logRef, {
+          type: 'return_to_warehouse',
+          productId,
+          productName: prod.name,
+          quantity: 1,
+          fromLocation: 'Tienda Local',
+          toLocation: 'Bodega Ecuador',
+          location: 'Tienda Local',
+          reason: 'Retorno rápido -1 de Tienda Local a Bodega Ecuador (Admin)',
+          createdAt: nowTs,
+          user: 'Admin'
+        });
+
+        return { newQty: nextTiendaQty, newEcuQty: nextEcuQty };
+      });
 
       setBodegaEcuadorStockMap(prev => new Map(prev).set(productId, newEcuQty));
       setStoreItems(prev => prev.map(i => i.id === item.id ? { ...i, quantity: newQty } : i));
       toast.success(`-1 unidad retornada a Bodega Ecuador (Quedan ${newQty} en tienda)`);
     } catch (err: any) {
       console.error('Error al restar unidad:', err);
-      toast.error('Error al restar unidad');
+      toast.error(err.message || 'Error al restar unidad');
     }
   };
 
@@ -689,6 +748,20 @@ const StoreEcuador: React.FC = () => {
           lastUpdated: Timestamp.now()
         });
       }
+
+      const logRef = doc(collection(db, 'inventory_logs'));
+      batch.set(logRef, {
+        type: 'return_to_warehouse',
+        productId,
+        productName: prod.name,
+        quantity: returnQty,
+        fromLocation: 'Tienda Local',
+        toLocation: 'Bodega Ecuador',
+        location: 'Tienda Local',
+        reason: `Retorno de ${returnQty} unidad(es) a Bodega Ecuador (Panel Tienda Local)`,
+        createdAt: Timestamp.now(),
+        user: 'Admin'
+      });
 
       await batch.commit();
 
@@ -794,6 +867,20 @@ const StoreEcuador: React.FC = () => {
         }
       }
 
+      if (diff !== 0) {
+        const logRef = doc(collection(db, 'inventory_logs'));
+        batch.set(logRef, {
+          type: 'adjust',
+          productId,
+          productName: prod.name,
+          quantity: diff,
+          location: 'Tienda Local',
+          reason: `Ajuste manual en Tienda Local: ${currentQty} → ${adjustQty}${syncWithBodegaOnAdjust ? ' (sincronizado con Bodega Ecuador)' : ''}`,
+          createdAt: Timestamp.now(),
+          user: 'Admin'
+        });
+      }
+
       await batch.commit();
 
       toast.success(`✓ Stock de "${prod.name}" ajustado a ${adjustQty} unidades`);
@@ -872,6 +959,22 @@ const StoreEcuador: React.FC = () => {
           });
         }
       }
+
+      const logRef = doc(collection(db, 'inventory_logs'));
+      batch.set(logRef, {
+        type: returnToBodegaFirst ? 'return_to_warehouse' : 'remove',
+        productId,
+        productName: prod.name,
+        quantity: item.quantity,
+        fromLocation: 'Tienda Local',
+        toLocation: returnToBodegaFirst ? 'Bodega Ecuador' : 'Eliminado',
+        location: 'Tienda Local',
+        reason: returnToBodegaFirst
+          ? `Retirado de Tienda Local y devuelto a Bodega Ecuador (${item.quantity} ud.)`
+          : `Eliminado manualmente de Tienda Local (${item.quantity} ud.)`,
+        createdAt: Timestamp.now(),
+        user: 'Admin'
+      });
 
       await batch.commit();
 
@@ -1261,7 +1364,8 @@ const StoreEcuador: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {filteredItems.map(item => {
                   const p = item.product;
-                  const img = p.imageUrl || (Array.isArray(p.images) && p.images[0]) || '/logo_falconi.png';
+                  const rawImg = p.imageUrl || (Array.isArray(p.images) && p.images[0]) || '';
+                  const img = rawImg ? getImageUrl(rawImg) : '/logo_falconi.png';
                   const storePrice = p.salePrice2 || p.pvp || p.salePrice1 || 0;
                   const wholesalePrice = p.salePrice1 || 0;
                   const ecStock = bodegaEcuadorStockMap.get(item.productId) || 0;

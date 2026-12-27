@@ -36,8 +36,8 @@ import {
   query,
   where,
   doc,
-  writeBatch,
-  addDoc,
+  DocumentReference,
+  runTransaction,
   Timestamp,
   orderBy,
   limit
@@ -49,6 +49,7 @@ import { posCustomerService } from '../services/posCustomerService';
 import { generatePOSReceipt } from '../utils/pdfGenerator';
 import { getApiUrl } from '../config/api.config';
 import { getSellerSession, MAIN_SELLERS } from '../utils/sellerSession';
+import { useAnonymousAuth } from '../hooks/useAnonymousAuth';
 import BarcodeScanner from '../components/BarcodeScanner';
 import toast from 'react-hot-toast';
 
@@ -56,6 +57,7 @@ export interface MobileCartItem {
   id: string;
   productId: string;
   inventoryDocId: string;
+  inventoryDocIds?: string[];
   name: string;
   brand?: string;
   sku: string;
@@ -72,6 +74,7 @@ export interface MobileCartItem {
 
 interface TiendaLocalItem {
   inventoryDocId: string;
+  inventoryDocIds: string[];
   productId: string;
   product: Product;
   quantity: number;
@@ -83,6 +86,7 @@ interface TiendaLocalItem {
 const PosMobile: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  useAnonymousAuth();
 
   // Estados de carga e inventario
   const [loading, setLoading] = useState(true);
@@ -140,7 +144,7 @@ const PosMobile: React.FC = () => {
       const productMap = new Map<string, Product>();
       productsData.forEach(p => productMap.set(p.id, p));
 
-      const items: TiendaLocalItem[] = [];
+      const itemsByProduct = new Map<string, TiendaLocalItem>();
 
       invSnap.docs.forEach(docSnap => {
         const inv = docSnap.data() as any;
@@ -160,20 +164,27 @@ const PosMobile: React.FC = () => {
             };
 
             const basePrice = Number(prod.salePrice2 || prod.pvp || prod.salePrice1 || inv.unitPrice || 0);
-
-            items.push({
-              inventoryDocId: docSnap.id,
-              productId: inv.productId,
-              product: prod,
-              quantity: qty,
-              unitPrice: basePrice,
-              cost: Number(inv.cost || prod.cost || 0),
-              location: inv.location || 'Tienda Local'
-            });
+            const existing = itemsByProduct.get(inv.productId);
+            if (existing) {
+              existing.quantity += qty;
+              existing.inventoryDocIds.push(docSnap.id);
+            } else {
+              itemsByProduct.set(inv.productId, {
+                inventoryDocId: docSnap.id,
+                inventoryDocIds: [docSnap.id],
+                productId: inv.productId,
+                product: prod,
+                quantity: qty,
+                unitPrice: basePrice,
+                cost: Number(inv.cost || prod.cost || 0),
+                location: inv.location || 'Tienda Local'
+              });
+            }
           }
         }
       });
 
+      const items = Array.from(itemsByProduct.values());
       // Ordenar por nombre
       items.sort((a, b) => (a.product.name || '').localeCompare(b.product.name || ''));
       setTiendaItems(items);
@@ -238,6 +249,7 @@ const PosMobile: React.FC = () => {
         id: `cart_${Date.now()}_${item.productId}`,
         productId: item.productId,
         inventoryDocId: item.inventoryDocId,
+        inventoryDocIds: item.inventoryDocIds,
         name: item.product.name,
         brand: item.product.brand,
         sku: item.product.sku || '',
@@ -415,20 +427,7 @@ const PosMobile: React.FC = () => {
       setIsSubmitting(true);
       const saleNumber = await generateConsecutiveSaleNumber();
       const now = new Date();
-      const batch = writeBatch(db);
-
-      // 1. Validar y descontar stock de Tienda Local
-      for (const item of cart) {
-        const invRef = doc(db, 'inventory', item.inventoryDocId);
-        const newQty = Math.max(0, item.availableStock - item.quantity);
-        const cost = item.cost;
-        batch.update(invRef, {
-          quantity: newQty,
-          totalCost: newQty * cost,
-          totalValue: newQty * cost,
-          lastUpdated: Timestamp.now()
-        });
-      }
+      const cartSnapshot = [...cart];
 
       // Helper recursivo para eliminar propiedades undefined antes de Firestore
       const sanitizeData = (data: any): any => {
@@ -449,7 +448,6 @@ const PosMobile: React.FC = () => {
         return data;
       };
 
-      // 2. Crear documento de Venta en pos_sales
       const saleRef = doc(collection(db, 'pos_sales'));
       const saleData: PointOfSale = {
         id: saleRef.id,
@@ -463,7 +461,7 @@ const PosMobile: React.FC = () => {
         customerCedula: customerCedula.trim() || '',
         location: 'Tienda Local',
         source: 'pos-mobil',
-        items: cart.map(item => ({
+        items: cartSnapshot.map(item => ({
           id: item.id,
           productId: item.productId,
           inventoryDocId: item.inventoryDocId,
@@ -485,7 +483,7 @@ const PosMobile: React.FC = () => {
         })),
         subtotal,
         tax: 0,
-        discount: cart.reduce((sum, item) => sum + (item.isPriceEdited ? Math.max(0, (item.originalPrice - item.unitPrice) * item.quantity) : 0), 0),
+        discount: cartSnapshot.reduce((sum, item) => sum + (item.isPriceEdited ? Math.max(0, (item.originalPrice - item.unitPrice) * item.quantity) : 0), 0),
         total,
         paymentMethod,
         cashReceived: paymentMethod === 'cash' ? cashReceived : 0,
@@ -499,29 +497,96 @@ const PosMobile: React.FC = () => {
             : `Venta POS Móvil - Local Falconi`
       };
 
-      batch.set(saleRef, sanitizeData({
-        ...saleData,
-        date: Timestamp.fromDate(now),
-        createdAt: Timestamp.fromDate(now)
-      }));
+      // Ejecutar descuento de stock + registro de venta + logs en UNA transacción atómica
+      // leyendo el stock real actual desde Firestore para evitar sobrescrituras por caché/concurrencia.
+      await runTransaction(db, async (tx) => {
+        // 1. TODAS LAS LECTURAS PRIMERO
+        const itemDocSnaps: Array<{
+          item: MobileCartItem;
+          snaps: Array<{ ref: DocumentReference; data: any }>;
+        }> = [];
 
-      // 3. Registrar Log de inventario
-      for (const item of cart) {
-        const logRef = doc(collection(db, 'inventory_logs'));
-        batch.set(logRef, sanitizeData({
-          type: 'sale',
-          productId: item.productId,
-          productName: item.name || '',
-          quantity: item.quantity,
-          location: 'Tienda Local',
-          reason: `Venta POS Móvil #${saleNumber} a ${customerName.trim()}`,
-          createdAt: Timestamp.fromDate(now),
-          user: sellerName
+        for (const item of cartSnapshot) {
+          const docIds = item.inventoryDocIds && item.inventoryDocIds.length > 0
+            ? item.inventoryDocIds
+            : [item.inventoryDocId];
+
+          const snaps: Array<{ ref: DocumentReference; data: any }> = [];
+          for (const docId of docIds) {
+            const ref = doc(db, 'inventory', docId);
+            const snap = await tx.get(ref);
+            if (snap.exists()) {
+              snaps.push({ ref, data: snap.data() });
+            }
+          }
+          itemDocSnaps.push({ item, snaps });
+        }
+
+        // 2. VALIDAR STOCK ACTUAL REAL EN SERVIDOR
+        const updates: Array<{
+          ref: DocumentReference;
+          newQty: number;
+          cost: number;
+          unitPrice: number;
+        }> = [];
+
+        for (const { item, snaps } of itemDocSnaps) {
+          const totalLiveQty = snaps.reduce((sum, s) => sum + (Number(s.data.quantity) || 0), 0);
+          if (totalLiveQty < item.quantity) {
+            throw new Error(
+              `Stock insuficiente en Tienda Local para "${item.name}" (disponible actual: ${totalLiveQty}, solicitado: ${item.quantity})`
+            );
+          }
+
+          let remaining = item.quantity;
+          for (const s of snaps) {
+            if (remaining <= 0) break;
+            const liveQty = Number(s.data.quantity) || 0;
+            if (liveQty <= 0) continue;
+            const deduct = Math.min(liveQty, remaining);
+            remaining -= deduct;
+            const newQty = liveQty - deduct;
+            const cost = Number(s.data.cost) || item.cost || 0;
+            const unitPrice = Number(s.data.unitPrice) || item.originalPrice || item.unitPrice || 0;
+            updates.push({ ref: s.ref, newQty, cost, unitPrice });
+          }
+        }
+
+        // 3. TODAS LAS ESCRITURAS DESPUÉS
+        const nowTs = Timestamp.fromDate(now);
+        for (const u of updates) {
+          tx.update(u.ref, {
+            quantity: u.newQty,
+            totalCost: u.newQty * u.cost,
+            totalValue: u.newQty * u.cost,
+            totalPrice: u.newQty * u.unitPrice,
+            lastUpdated: nowTs
+          });
+        }
+
+        tx.set(saleRef, sanitizeData({
+          ...saleData,
+          date: nowTs,
+          createdAt: nowTs
         }));
-      }
 
-      // Ejecutar lote de escrituras en Firestore
-      await batch.commit();
+        for (const item of cartSnapshot) {
+          const logRef = doc(collection(db, 'inventory_logs'));
+          tx.set(logRef, sanitizeData({
+            type: 'sale',
+            productId: item.productId,
+            productName: item.name || '',
+            quantity: item.quantity,
+            location: 'Tienda Local',
+            reason: `Venta POS Móvil #${saleNumber} a ${customerName.trim()}`,
+            createdAt: nowTs,
+            user: sellerName
+          }));
+        }
+      });
+
+      // Limpiar carrito inmediatamente tras confirmar transacción
+      setCart([]);
 
       // 4. Guardar/Actualizar cliente en clientes POS
       try {
@@ -549,7 +614,7 @@ const PosMobile: React.FC = () => {
           customerCedula: customerCedula.trim() || '',
           saleNumber,
           date: now.toISOString(),
-          items: cart.map(it => ({
+          items: cartSnapshot.map(it => ({
             name: it.brand ? `${it.brand} - ${it.name}` : it.name,
             quantity: it.quantity,
             unitPrice: it.unitPrice,
@@ -587,11 +652,13 @@ const PosMobile: React.FC = () => {
       setShowCheckout(false);
       toast.success(`✓ Venta ${saleNumber} registrada exitosamente`);
 
-      // Refrescar stock de Tienda Local
-      loadTiendaLocalStock();
+      // Refrescar stock de Tienda Local inmediatamente
+      await loadTiendaLocalStock();
     } catch (error: any) {
       console.error('Error procesando venta:', error);
       toast.error(error.message || 'Error al procesar la venta');
+      // Refrescar stock si hubo conflicto de disponibilidad
+      await loadTiendaLocalStock();
     } finally {
       setIsSubmitting(false);
     }

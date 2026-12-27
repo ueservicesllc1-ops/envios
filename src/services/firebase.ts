@@ -11,8 +11,9 @@ import {
   orderBy,
   Timestamp
 } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { ref, deleteObject } from 'firebase/storage';
 import { db, storage } from '../firebase/config';
+import { uploadFileToB2 } from './b2UploadService';
 import { 
   Product, 
   InventoryItem, 
@@ -192,16 +193,17 @@ export const exitNoteService = {
   }
 };
 
-// Servicios para Storage (imágenes)
+// Servicios para Storage (imágenes -> Backblaze B2)
 export const storageService = {
   async uploadImage(file: File, path: string): Promise<string> {
-    const storageRef = ref(storage, path);
-    await uploadBytes(storageRef, file);
-    return await getDownloadURL(storageRef);
+    const folder = path.includes('/') ? path.split('/').slice(0, -1).join('/') : 'uploads';
+    return await uploadFileToB2(file, folder || 'uploads');
   },
 
   async deleteImage(url: string): Promise<void> {
-    const imageRef = ref(storage, url);
-    await deleteObject(imageRef);
+    if (url.includes('firebasestorage.googleapis.com')) {
+      const imageRef = ref(storage, url);
+      await deleteObject(imageRef);
+    }
   }
 };

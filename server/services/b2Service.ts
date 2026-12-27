@@ -147,8 +147,13 @@ export async function uploadBufferToB2(
       Key: key,
       Body: buffer,
       ContentType: contentType,
+      CacheControl: 'public, max-age=31536000',
     })
   );
-  return { url: `${B2_CONFIG.publicUrl}/${key}`, path: key, size: buffer.length };
+  const encodedKey = key
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return { url: `${B2_CONFIG.publicUrl}/${encodedKey}`, path: key, size: buffer.length };
 }
 

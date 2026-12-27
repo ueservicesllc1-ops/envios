@@ -66,7 +66,7 @@ const POSModal: React.FC<POSModalProps> = ({ onClose }) => {
                 productsData.map(async (product) => {
                     const inventory = await inventoryService.getByProductIdAndLocation(
                         product.id,
-                        'Bodega Principal'
+                        'Tienda Local'
                     );
                     return { product, stock: inventory?.quantity || 0 };
                 })
@@ -128,7 +128,7 @@ const POSModal: React.FC<POSModalProps> = ({ onClose }) => {
     const addToCart = async (product: Product) => {
         const inventory = await inventoryService.getByProductIdAndLocation(
             product.id,
-            'Bodega Principal'
+            'Tienda Local'
         );
 
         if (!inventory || inventory.quantity <= 0) {
@@ -265,6 +265,7 @@ const POSModal: React.FC<POSModalProps> = ({ onClose }) => {
                 cardAmount: paymentMethod === 'card' || paymentMethod === 'mixed' ? (paymentMethod === 'card' ? total : cardAmount) : undefined,
                 transferAmount: paymentMethod === 'transfer' || paymentMethod === 'mixed' ? (paymentMethod === 'transfer' ? total : transferAmount) : undefined,
                 status: 'completed' as const,
+                location: 'Tienda Local',
                 createdBy: 'Admin'
             };
 

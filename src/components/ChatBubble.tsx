@@ -2,8 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { MessageCircle, X, Send, Image as ImageIcon, Clock } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { chatService } from '../services/chatService';
-import { storage } from '../firebase/config';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { uploadFileToB2 } from '../services/b2UploadService';
 import toast from 'react-hot-toast';
 
 interface ChatBubbleProps {
@@ -134,9 +133,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ onChatOpen }) => {
 
         try {
             setUploadingImage(true);
-            const imageRef = ref(storage, `chat-images/${conversationId}/${Date.now()}_${file.name}`);
-            const snapshot = await uploadBytes(imageRef, file);
-            const downloadURL = await getDownloadURL(snapshot.ref);
+            const downloadURL = await uploadFileToB2(file, `chat-images/${conversationId}`);
 
             await chatService.sendMessage(
                 conversationId,

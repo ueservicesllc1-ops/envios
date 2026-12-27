@@ -17,7 +17,7 @@ import {
   Tag,
   AlertCircle
 } from 'lucide-react';
-import { collection, doc, getDocs, query, where, writeBatch, Timestamp, orderBy, limit } from 'firebase/firestore';
+import { collection, doc, DocumentReference, getDocs, query, runTransaction, Timestamp, orderBy, limit } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { Product } from '../../types';
 import toast from 'react-hot-toast';
@@ -276,22 +276,8 @@ export const AdminManualSaleModal: React.FC<AdminManualSaleModalProps> = ({
       setSubmitting(true);
       const saleDate = saleDateTime ? new Date(saleDateTime) : new Date();
       const saleNumber = await generateSaleNumber();
-      const batch = writeBatch(db);
-
-      // 1. Descontar stock en Tienda Local
-      for (const item of cart) {
-        const invRef = doc(db, 'inventory', item.id);
-        const newQty = Math.max(0, item.availableStock - item.quantity);
-        batch.update(invRef, {
-          quantity: newQty,
-          totalCost: newQty * item.cost,
-          totalValue: newQty * item.cost,
-          lastUpdated: Timestamp.now()
-        });
-      }
-
-      // 2. Crear documento en pos_sales
       const saleRef = doc(collection(db, 'pos_sales'));
+
       const salePayload = sanitizeForFirestore({
         id: saleRef.id,
         saleNumber,
@@ -336,24 +322,67 @@ export const AdminManualSaleModal: React.FC<AdminManualSaleModalProps> = ({
         notes: notes.trim() ? `[Venta Manual Admin]: ${notes.trim()}` : '[Venta Manual Admin]'
       });
 
-      batch.set(saleRef, salePayload);
+      // Transacción atómica leyendo el stock actual real en Firestore
+      await runTransaction(db, async (tx) => {
+        const snapshots = await Promise.all(
+          cart.map(async (item) => {
+            const invRef = doc(db, 'inventory', item.id);
+            const snap = await tx.get(invRef);
+            return { item, invRef, snap };
+          })
+        );
 
-      // 3. Registrar logs de inventario
-      for (const item of cart) {
-        const logRef = doc(collection(db, 'inventory_logs'));
-        batch.set(logRef, sanitizeForFirestore({
-          type: 'sale',
-          productId: item.productId,
-          productName: item.name || 'Perfume',
-          quantity: item.quantity,
-          location: 'Tienda Local',
-          reason: `Venta manual #${saleNumber} a ${customerName.trim()} (Fecha venta: ${saleDate.toLocaleDateString()})`,
-          createdAt: Timestamp.fromDate(saleDate),
-          user: sellerName.trim() || 'Admin'
-        }));
-      }
+        const updates: Array<{
+          invRef: DocumentReference;
+          newQty: number;
+          cost: number;
+          unitPrice: number;
+        }> = [];
 
-      await batch.commit();
+        for (const { item, invRef, snap } of snapshots) {
+          if (!snap.exists()) {
+            throw new Error(`Inventario no encontrado para "${item.name}"`);
+          }
+          const data = snap.data() as any;
+          const liveQty = Number(data.quantity) || 0;
+          if (liveQty < item.quantity) {
+            throw new Error(
+              `Stock insuficiente en Tienda Local para "${item.name}" (disponible actual: ${liveQty}, solicitado: ${item.quantity})`
+            );
+          }
+          const newQty = liveQty - item.quantity;
+          const cost = Number(data.cost) || item.cost || 0;
+          const unitPrice = Number(data.unitPrice) || item.originalPrice || item.unitPrice || 0;
+          updates.push({ invRef, newQty, cost, unitPrice });
+        }
+
+        const nowTs = Timestamp.now();
+        for (const u of updates) {
+          tx.update(u.invRef, {
+            quantity: u.newQty,
+            totalCost: u.newQty * u.cost,
+            totalValue: u.newQty * u.cost,
+            totalPrice: u.newQty * u.unitPrice,
+            lastUpdated: nowTs
+          });
+        }
+
+        tx.set(saleRef, salePayload);
+
+        for (const item of cart) {
+          const logRef = doc(collection(db, 'inventory_logs'));
+          tx.set(logRef, sanitizeForFirestore({
+            type: 'sale',
+            productId: item.productId,
+            productName: item.name || 'Perfume',
+            quantity: item.quantity,
+            location: 'Tienda Local',
+            reason: `Venta manual #${saleNumber} a ${customerName.trim()} (Fecha venta: ${saleDate.toLocaleDateString()})`,
+            createdAt: Timestamp.fromDate(saleDate),
+            user: sellerName.trim() || 'Admin'
+          }));
+        }
+      });
 
       toast.success(`✓ Venta ${saleNumber} registrada correctamente`);
       onSuccess();

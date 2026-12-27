@@ -58,16 +58,17 @@ export const posService = {
         try {
             const saleNumber = await this.generateSaleNumber();
             const now = new Date();
+            const targetLocation = (sale as any).location || 'Tienda Local';
 
             // Validar stock antes de crear la venta
             for (const item of sale.items) {
                 const inventoryItem = await inventoryService.getByProductIdAndLocation(
                     item.productId,
-                    'Bodega Principal'
+                    targetLocation
                 );
 
                 if (!inventoryItem || inventoryItem.quantity < item.quantity) {
-                    throw new Error(`Stock insuficiente para ${item.product.name}`);
+                    throw new Error(`Stock insuficiente en ${targetLocation} para ${item.product.name}`);
                 }
             }
 
@@ -79,19 +80,35 @@ export const posService = {
             // Crear la venta
             const docRef = await addDoc(collection(db, 'pos_sales'), {
                 ...cleanSale,
+                location: targetLocation,
                 saleNumber,
                 date: convertToTimestamp(sale.date),
                 createdAt: convertToTimestamp(now)
             });
 
-            // Descontar del inventario
-            // Descontar del inventario
+            // Descontar del inventario de Tienda Local (o ubicación indicada)
             for (const item of sale.items) {
                 await inventoryService.removeStock(
                     item.productId,
                     item.quantity,
-                    'Bodega Principal'
+                    targetLocation
                 );
+
+                // Registrar log de inventario
+                try {
+                    await addDoc(collection(db, 'inventory_logs'), {
+                        type: 'sale',
+                        productId: item.productId,
+                        productName: item.product?.name || 'Producto',
+                        quantity: item.quantity,
+                        location: targetLocation,
+                        reason: `Venta POS #${saleNumber} a ${sale.customerName || 'Cliente'}`,
+                        createdAt: convertToTimestamp(now),
+                        user: sale.createdBy || 'Admin'
+                    });
+                } catch (logErr) {
+                    console.warn('Error registrando log de inventario para venta POS:', logErr);
+                }
             }
 
             // Crear asiento contable

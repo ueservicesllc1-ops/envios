@@ -39,8 +39,8 @@ app.use(cors({
   },
   credentials: true
 }));
-app.use(express.json({ limit: '25mb' }));
-app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.use(express.json({ limit: '60mb' }));
+app.use(express.urlencoded({ extended: true, limit: '60mb' }));
 
 // Envío de nota de venta / comprobante por email para POS Móvil Web
 app.post('/api/pos/send-receipt', async (req, res) => {
@@ -116,6 +116,59 @@ app.get('/api/proxy-image', async (req, res) => {
   } catch (error) {
     console.error('Error in proxy-image:', error);
     res.status(500).json({ error: 'Failed to proxy image' });
+  }
+});
+
+// Subida genérica de archivos (imágenes, comprobantes, banners, videos) directo a Backblaze B2
+app.post('/api/b2/upload', async (req, res) => {
+  try {
+    const { dataBase64, folder = 'uploads', fileName = 'file', contentType: reqContentType } = req.body || {};
+    if (!dataBase64 || typeof dataBase64 !== 'string') {
+      return res.status(400).json({ error: 'Missing required parameter: dataBase64' });
+    }
+
+    const match = /^data:([^;]+);base64,(.+)$/.exec(dataBase64);
+    const contentType = reqContentType || (match ? match[1] : 'application/octet-stream');
+    const rawBase64 = match ? match[2] : dataBase64;
+    const buffer = Buffer.from(rawBase64, 'base64');
+
+    if (buffer.length < 50) {
+      return res.status(400).json({ error: 'Archivo vacío o inválido' });
+    }
+
+    const safeFolder = String(folder)
+      .split('/')
+      .map((seg) => seg.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 60))
+      .filter(Boolean)
+      .join('/') || 'uploads';
+
+    const cleanName = String(fileName)
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .slice(0, 100);
+
+    const hasExt = /\.[a-zA-Z0-9]{2,5}$/.test(cleanName);
+    const inferredExt = contentType.includes('png')
+      ? '.png'
+      : contentType.includes('webp')
+      ? '.webp'
+      : contentType.includes('gif')
+      ? '.gif'
+      : contentType.includes('pdf')
+      ? '.pdf'
+      : contentType.includes('mp4')
+      ? '.mp4'
+      : contentType.includes('webm')
+      ? '.webm'
+      : '.jpg';
+
+    const finalName = hasExt ? cleanName : `${cleanName}${inferredExt}`;
+    const key = `${safeFolder}/${Date.now()}_${finalName}`;
+
+    const result = await uploadBufferToB2(buffer, key, contentType);
+    res.json({ success: true, url: result.url, path: result.path, size: result.size });
+  } catch (error: any) {
+    console.error('Error uploading file to B2:', error);
+    res.status(500).json({ error: error.message || 'Error al subir archivo a Backblaze B2' });
   }
 });
 

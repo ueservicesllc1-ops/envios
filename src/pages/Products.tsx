@@ -11,8 +11,6 @@ import { cleanProductsWithoutImages } from '../utils/cleanProductsWithoutImages'
 import { fixFiveBelowImages } from '../utils/fixFiveBelowImages';
 import { deleteProductsWithBrokenImages } from '../utils/deleteProductsWithBrokenImages';
 import { cleanAllFiveBelowProducts } from '../utils/cleanAllFiveBelowProducts';
-import { storage } from '../firebase/config';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import SimpleBarcodeScanner from '../components/SimpleBarcodeScanner';
 import ProductFormModal from '../components/ProductFormModal';
 import toast from 'react-hot-toast';
@@ -1124,7 +1122,6 @@ const Products: React.FC = () => {
         }}
         onSave={handleSaveProduct}
         editingProduct={editingProduct}
-        storage={storage}
       />
 
 

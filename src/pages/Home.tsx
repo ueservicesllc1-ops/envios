@@ -17,8 +17,7 @@ import { getApiUrl } from '../config/api.config';
 
 import { Product, InventoryItem, Perfume } from '../types';
 import { getImageUrl } from '../utils/imageUtils';
-import { storage, auth } from '../firebase/config';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { auth } from '../firebase/config';
 import { signOut } from 'firebase/auth';
 import { storeSettingsService, StoreSettings } from '../services/storeSettingsService';
 import AdvertisingCarousel from '../components/AdvertisingCarousel';

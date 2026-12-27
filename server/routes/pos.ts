@@ -15,7 +15,7 @@ export const posRouter = express.Router();
 
 const MAX_FAILED_PINS = 5;
 const LOCK_MINUTES = 5;
-const DEFAULT_LOCATION = 'Bodega Principal';
+const DEFAULT_LOCATION = 'Tienda Local';
 const DEFAULT_PRICE_FIELD = 'salePrice2';
 
 // ---------------------------------------------------------------------------

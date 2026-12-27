@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Save, RotateCcw, Upload, Edit2, Image as ImageIcon, LogOut, User, Lock } from 'lucide-react';
 import { storeSettingsService, type StoreSettings, type HeroSlide, type InfoBanner } from '../services/storeSettingsService';
 import { storeEditorAccessService } from '../services/storeEditorAccessService';
-import { storage, auth } from '../firebase/config';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { auth } from '../firebase/config';
+import { uploadFileToB2 } from '../services/b2UploadService';
 import { signOut, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { productService } from '../services/productService';
 import { Product } from '../types';
@@ -134,9 +134,7 @@ const StoreEditor: React.FC = () => {
 
         try {
             setUploadingImage(true);
-            const imageRef = ref(storage, `store-banners/${Date.now()}_${file.name}`);
-            const snapshot = await uploadBytes(imageRef, file);
-            const downloadURL = await getDownloadURL(snapshot.ref);
+            const downloadURL = await uploadFileToB2(file, 'store-banners');
             toast.success('Imagen subida correctamente');
             return downloadURL;
         } catch (error) {

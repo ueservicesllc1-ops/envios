@@ -533,99 +533,112 @@ const AppRecibirMercaderia: React.FC = () => {
       );
       const invSnap = await getDocs(invQ);
 
-      const ecuDoc = invSnap.docs.find(d => {
+      const ecuDocMatch = invSnap.docs.find(d => {
         const loc = String((d.data() as any).location || '').toLowerCase();
         return loc.includes('ecuador') && !loc.includes('tienda') && !loc.includes('local');
       });
 
-      const tiendaDoc = invSnap.docs.find(d => {
+      const tiendaDocMatch = invSnap.docs.find(d => {
         const loc = String((d.data() as any).location || '').toLowerCase();
         return loc.includes('tienda') || loc.includes('local') || loc.includes('mostrador');
       });
 
-      const batch = writeBatch(db);
-
-      let ecuCurrentQty = 0;
-      let ecuNewQty = 0;
-
-      if (ecuDoc) {
-        const ed = ecuDoc.data() as any;
-        ecuCurrentQty = Number(ed.quantity) || 0;
-        ecuNewQty = Math.max(0, ecuCurrentQty - qty);
-        batch.update(ecuDoc.ref, {
-          quantity: ecuNewQty,
-          totalCost: ecuNewQty * (Number(ed.cost) || cost),
-          totalValue: ecuNewQty * (Number(ed.cost) || cost),
-          lastUpdated: Timestamp.now()
-        });
+      if (!ecuDocMatch) {
+        throw new Error(
+          `No hay stock de "${prod.name}" en Bodega Ecuador. Si ya fue transferido desde Bodega Ecuador, no es necesario recibirlo nuevamente.`
+        );
       }
 
-      let tiendaCurrentQty = 0;
-      let tiendaNewQty = qty;
+      const { ecuNewQty, tiendaNewQty } = await runTransaction(db, async (tx) => {
+        // 1. TODAS LAS LECTURAS PRIMERO
+        const ecuSnap = await tx.get(ecuDocMatch.ref);
+        const tiendaSnap = tiendaDocMatch ? await tx.get(tiendaDocMatch.ref) : null;
 
-      if (tiendaDoc) {
-        const td = tiendaDoc.data() as any;
-        tiendaCurrentQty = Number(td.quantity) || 0;
-        tiendaNewQty = tiendaCurrentQty + qty;
-        batch.update(tiendaDoc.ref, {
-          quantity: tiendaNewQty,
-          totalCost: tiendaNewQty * cost,
-          totalValue: tiendaNewQty * cost,
-          totalPrice: tiendaNewQty * unitPrice,
-          status: 'stock',
-          lastUpdated: Timestamp.now()
-        });
-      } else {
-        const newRef = doc(collection(db, 'inventory'));
-        batch.set(newRef, {
-          productId,
-          product: {
-            id: productId,
-            name: prod.name,
-            barcode: prod.barcode || prod.sku || '',
-            sku: prod.sku || '',
-            imageUrl: prod.imageUrl || (Array.isArray(prod.images) ? prod.images[0] : '') || '',
-            salePrice1: prod.salePrice1 || 0,
-            salePrice2: unitPrice,
-            cost: cost,
-            dupeOf: prod.dupeOf || '',
-            dupeBrand: prod.dupeBrand || ''
-          },
-          quantity: qty,
-          unitPrice,
-          cost,
-          totalPrice: qty * unitPrice,
-          totalCost: qty * cost,
-          totalValue: qty * cost,
-          location: 'Tienda Local',
-          status: 'stock',
-          lastUpdated: Timestamp.now()
-        });
-      }
+        const ed = ecuSnap.exists() ? (ecuSnap.data() as any) : null;
+        const ecuCurrentQty = Number(ed?.quantity) || 0;
 
-      // Registrar nota automática de traslado para auditoría
-      const receiptLogRef = doc(collection(db, 'localReceipts'));
-      batch.set(receiptLogRef, {
-        number: `REC-DIR-${Date.now().toString().slice(-6)}`,
-        status: 'received',
-        fromLocation: 'Bodega Ecuador',
-        toLocation: 'Tienda Local',
-        items: [
-          {
+        if (!ed || ecuCurrentQty < qty) {
+          throw new Error(
+            `Stock insuficiente en Bodega Ecuador para "${prod.name}" (disponible: ${ecuCurrentQty}, solicitado: ${qty}). Verifica si ya fue transferido a Tienda Local.`
+          );
+        }
+
+        const nextEcuQty = ecuCurrentQty - qty;
+        const nowTs = Timestamp.now();
+
+        // 2. TODAS LAS ESCRITURAS DESPUÉS
+        tx.update(ecuDocMatch.ref, {
+          quantity: nextEcuQty,
+          totalCost: nextEcuQty * (Number(ed.cost) || cost),
+          totalValue: nextEcuQty * (Number(ed.cost) || cost),
+          lastUpdated: nowTs
+        });
+
+        let nextTiendaQty = qty;
+        if (tiendaDocMatch && tiendaSnap && tiendaSnap.exists()) {
+          const td = tiendaSnap.data() as any;
+          const tiendaCurrentQty = Number(td.quantity) || 0;
+          nextTiendaQty = tiendaCurrentQty + qty;
+          tx.update(tiendaDocMatch.ref, {
+            quantity: nextTiendaQty,
+            totalCost: nextTiendaQty * cost,
+            totalValue: nextTiendaQty * cost,
+            totalPrice: nextTiendaQty * unitPrice,
+            status: 'stock',
+            lastUpdated: nowTs
+          });
+        } else {
+          const newRef = doc(collection(db, 'inventory'));
+          tx.set(newRef, {
             productId,
-            name: prod.name,
-            barcode: prod.barcode || prod.sku || '',
-            imageUrl: prod.imageUrl || '',
-            expectedQty: qty,
-            receivedQty: qty
-          }
-        ],
-        notes: 'Recepción manual directa sin orden (Asesor)',
-        createdAt: Timestamp.now(),
-        receivedAt: Timestamp.now()
-      });
+            product: {
+              id: productId,
+              name: prod.name,
+              barcode: prod.barcode || prod.sku || '',
+              sku: prod.sku || '',
+              imageUrl: prod.imageUrl || (Array.isArray(prod.images) ? prod.images[0] : '') || '',
+              salePrice1: prod.salePrice1 || 0,
+              salePrice2: unitPrice,
+              cost: cost,
+              dupeOf: prod.dupeOf || '',
+              dupeBrand: prod.dupeBrand || ''
+            },
+            quantity: qty,
+            unitPrice,
+            cost,
+            totalPrice: qty * unitPrice,
+            totalCost: qty * cost,
+            totalValue: qty * cost,
+            location: 'Tienda Local',
+            status: 'stock',
+            lastUpdated: nowTs
+          });
+        }
 
-      await batch.commit();
+        // Registrar nota automática de traslado para auditoría
+        const receiptLogRef = doc(collection(db, 'localReceipts'));
+        tx.set(receiptLogRef, {
+          number: `REC-DIR-${Date.now().toString().slice(-6)}`,
+          status: 'received',
+          fromLocation: 'Bodega Ecuador',
+          toLocation: 'Tienda Local',
+          items: [
+            {
+              productId,
+              name: prod.name,
+              barcode: prod.barcode || prod.sku || '',
+              imageUrl: prod.imageUrl || '',
+              expectedQty: qty,
+              receivedQty: qty
+            }
+          ],
+          notes: 'Recepción manual directa sin orden (Asesor)',
+          createdAt: nowTs,
+          receivedAt: nowTs
+        });
+
+        return { ecuNewQty: nextEcuQty, tiendaNewQty: nextTiendaQty };
+      });
 
       triggerBeep();
       triggerHaptic();

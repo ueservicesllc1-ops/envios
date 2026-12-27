@@ -59,12 +59,12 @@ const PointOfSale: React.FC = () => {
             setLoading(true);
             const productsData = await productService.getAll();
 
-            // Filtrar solo productos con stock disponible
+            // Filtrar solo productos con stock disponible en Tienda Local
             const productsWithStock = await Promise.all(
                 productsData.map(async (product) => {
                     const inventory = await inventoryService.getByProductIdAndLocation(
                         product.id,
-                        'Bodega Principal'
+                        'Tienda Local'
                     );
                     return { product, stock: inventory?.quantity || 0 };
                 })
@@ -104,7 +104,7 @@ const PointOfSale: React.FC = () => {
     const addToCart = async (product: Product) => {
         const inventory = await inventoryService.getByProductIdAndLocation(
             product.id,
-            'Bodega Principal'
+            'Tienda Local'
         );
 
         if (!inventory || inventory.quantity <= 0) {
@@ -251,6 +251,7 @@ const PointOfSale: React.FC = () => {
                 cardAmount: paymentMethod === 'card' || paymentMethod === 'mixed' ? (paymentMethod === 'card' ? total : cardAmount) : undefined,
                 transferAmount: paymentMethod === 'transfer' || paymentMethod === 'mixed' ? (paymentMethod === 'transfer' ? total : transferAmount) : undefined,
                 status: 'completed' as const,
+                location: 'Tienda Local',
                 createdBy: 'Admin' // TODO: Obtener del usuario actual
             };
 
@@ -293,6 +294,7 @@ const PointOfSale: React.FC = () => {
             setCashReceived(0);
             setCardAmount(0);
             setTransferAmount(0);
+            await loadProducts();
 
             // Generar y mostrar recibo PDF
             try {
