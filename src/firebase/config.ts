@@ -15,12 +15,15 @@ export const firebaseConfig = {
 
 // Configuración del dominio personalizado
 export const DOMAIN_CONFIG = {
-  production: process.env.REACT_APP_DOMAIN_PRODUCTION || "https://enviosec.store",
+  production: process.env.REACT_APP_DOMAIN_PRODUCTION || "https://web-production-4cbab.up.railway.app",
   development: process.env.REACT_APP_DOMAIN_DEVELOPMENT || "http://localhost:3000"
 };
 
 // Obtener la URL base según el entorno
 export const getBaseUrl = () => {
+  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+    return window.location.origin;
+  }
   return process.env.NODE_ENV === 'production'
     ? DOMAIN_CONFIG.production
     : DOMAIN_CONFIG.development;

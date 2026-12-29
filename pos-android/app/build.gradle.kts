@@ -15,7 +15,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        val apiBase = (project.findProperty("posApiBase") as String?) ?: "https://api-comprasexpress.up.railway.app"
+        val apiBase = (project.findProperty("posApiBase") as String?) ?: "https://web-production-4cbab.up.railway.app"
         buildConfigField("String", "POS_API_BASE", "\"$apiBase\"")
     }
 

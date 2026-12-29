@@ -12,8 +12,8 @@
     "REACT_APP_FIREBASE_MEASUREMENT_ID": "G-QCM8ZVYE36",
     "REACT_APP_RAILWAY_URL": "https://web-production-4cbab.up.railway.app",
     "REACT_APP_BASE_URL": "https://web-production-4cbab.up.railway.app",
-    "REACT_APP_DOMAIN_PRODUCTION": "https://enviosec.store",
-    "ALLOWED_DOMAINS": "comprasexpress.us,enviosec.store,web-production-4cbab.up.railway.app",
-    "PRIMARY_DOMAIN": "comprasexpress.us",
-    "REACT_APP_NEW_DOMAIN": "https://comprasexpress.us"
+    "REACT_APP_DOMAIN_PRODUCTION": "https://web-production-4cbab.up.railway.app",
+    "ALLOWED_DOMAINS": "web-production-4cbab.up.railway.app",
+    "PRIMARY_DOMAIN": "web-production-4cbab.up.railway.app",
+    "REACT_APP_NEW_DOMAIN": "https://web-production-4cbab.up.railway.app"
 }

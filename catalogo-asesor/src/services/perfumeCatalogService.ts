@@ -14,11 +14,11 @@ const getApiBaseUrl = () => {
     }
     // Si corre dentro de Capacitor en Android (tablet por WiFi o USB)
     if (window.location.protocol === 'capacitor:' || (window.location.hostname === 'localhost' && !window.location.port)) {
-      return 'http://192.168.1.240:5000';
+      return 'https://web-production-4cbab.up.railway.app';
     }
     return window.location.origin;
   }
-  return 'http://192.168.1.240:5000';
+  return 'https://web-production-4cbab.up.railway.app';
 };
 
 // In-memory cache for fast search & instant navigation

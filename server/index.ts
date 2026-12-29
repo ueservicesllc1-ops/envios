@@ -13,7 +13,7 @@ const app = express();
 const PORT = process.env.RAILWAY_ENVIRONMENT ? (Number(process.env.PORT) || 5000) : (Number(process.env.SERVER_PORT) || 5000);
 
 // Dominios permitidos
-const defaultDomains = ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:5000', 'http://127.0.0.1:3000', 'http://127.0.0.1:5000', 'http://192.168.1.240:5000', 'http://192.168.1.240:3000', 'https://localhost', 'capacitor://localhost'];
+const defaultDomains = ['https://web-production-4cbab.up.railway.app', 'http://localhost:3000', 'http://localhost:3001', 'http://localhost:5000', 'http://127.0.0.1:3000', 'http://127.0.0.1:5000', 'http://192.168.1.240:5000', 'http://192.168.1.240:3000', 'https://localhost', 'capacitor://localhost'];
 const allowedDomains = [
   ...defaultDomains,
   ...(process.env.ALLOWED_DOMAINS ? process.env.ALLOWED_DOMAINS.split(',').map(d => d.trim()) : [])

@@ -235,7 +235,7 @@ const Home: React.FC = () => {
   const [userCoupons, setUserCoupons] = useState<any[]>([]);
   const [loadingCoupons, setLoadingCoupons] = useState(false);
 
-  const referralLink = user ? `https://comprasexpress.us/?ref=${user.uid}` : '';
+  const referralLink = user ? `https://web-production-4cbab.up.railway.app/?ref=${user.uid}` : '';
 
   // Capturar referido de URL
   useEffect(() => {
